@@ -1,0 +1,1557 @@
+// src/components/reports/subreportsTranssaction/reciptdetails.tsx
+"use client";
+
+import React, { useEffect, useState, useMemo, useRef } from "react";
+import { cn } from "@/styles/stylesHome";
+import { usePrint } from "@/hooks/usePrint";
+import type { BankMovementDetail, AccountingLine } from "@/server/transaction/accountingvoucher/detailTypes";
+
+/**
+ * Parsea una fecha en formato YYYY-MM-DD a un objeto Date sin problemas de timezone
+ * Evita que JavaScript interprete la fecha como UTC y la ajuste a la zona horaria local
+ * @param dateString Fecha en formato YYYY-MM-DD
+ * @returns Date object con la fecha correcta en hora local
+ */
+const parseLocalDate = (dateString: string): Date => {
+  const [year, month, day] = dateString.split('-').map(Number);
+  return new Date(year, month - 1, day);
+};
+
+interface ReceiptDetailsProps {
+  modalId: number;
+  movementId: number;
+  isOpen: boolean;
+  isMinimized: boolean;
+  minimizedIndex: number;
+  onClose: () => void;
+  onMinimize: (isMinimized: boolean) => void;
+}
+
+const ReceiptDetails: React.FC<ReceiptDetailsProps> = ({
+  modalId,
+  movementId,
+  isOpen,
+  isMinimized: externalIsMinimized,
+  minimizedIndex,
+  onClose,
+  onMinimize,
+}) => {
+  const [details, setDetails] = useState<BankMovementDetail | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [position, setPosition] = useState({ x: 0, y: 0 });
+  const [size, setSize] = useState({ width: 0, height: 0 }); // Iniciará en fullscreen
+  const [isDragging, setIsDragging] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
+  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+  const [resizeStart, setResizeStart] = useState({ x: 0, y: 0, width: 0, height: 0 });
+  const modalRef = useRef<HTMLDivElement>(null);
+  
+  // Vista: 'classic' por defecto (para contadores tradicionales), 'modern' para vista actual
+  const [viewMode, setViewMode] = useState<'classic' | 'modern'>('classic');
+
+  // Hook para imprimir
+  const { handlePrint } = usePrint();
+
+  // Usar el estado externo de minimizado
+  const isMinimized = externalIsMinimized;
+
+  // Reset states when modal opens - FULLSCREEN por defecto
+  useEffect(() => {
+    if (isOpen && !isMinimized) {
+      if (typeof window !== 'undefined') {
+        // Iniciar en fullscreen (ocupar toda la pantalla disponible)
+        const fullWidth = window.innerWidth - 40; // Margen de 20px a cada lado
+        const fullHeight = window.innerHeight - 40; // Margen de 20px arriba y abajo
+        
+        setSize({ width: fullWidth, height: fullHeight });
+        setPosition({ x: 20, y: 20 }); // Centrado con margen
+      }
+    }
+  }, [isOpen, modalId, isMinimized]);
+
+  // Handle dragging
+  useEffect(() => {
+    if (!isDragging) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const deltaX = e.clientX - dragStart.x;
+      const deltaY = e.clientY - dragStart.y;
+      
+      // Limitar posición para que no salga completamente de la pantalla
+      const newX = Math.max(0, Math.min(window.innerWidth - 200, position.x + deltaX));
+      const newY = Math.max(0, Math.min(window.innerHeight - 50, position.y + deltaY));
+      
+      setPosition({
+        x: newX,
+        y: newY,
+      });
+      setDragStart({ x: e.clientX, y: e.clientY });
+    };
+
+    const handleMouseUp = () => {
+      setIsDragging(false);
+    };
+
+    document.addEventListener('mousemove', handleMouseMove);
+    document.addEventListener('mouseup', handleMouseUp);
+
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isDragging, dragStart, position]);
+
+  // Handle resizing
+  useEffect(() => {
+    if (!isResizing) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const deltaX = e.clientX - resizeStart.x;
+      const deltaY = e.clientY - resizeStart.y;
+      
+      // Calcular nuevo tamaño con límites
+      const newWidth = Math.max(400, Math.min(window.innerWidth - 40, resizeStart.width + deltaX));
+      const newHeight = Math.max(300, Math.min(window.innerHeight - 40, resizeStart.height + deltaY));
+      
+      setSize({
+        width: newWidth,
+        height: newHeight,
+      });
+    };
+
+    const handleMouseUp = () => {
+      setIsResizing(false);
+    };
+
+    document.addEventListener('mousemove', handleMouseMove);
+    document.addEventListener('mouseup', handleMouseUp);
+
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isResizing, resizeStart]);
+
+  const handleDragStart = (e: React.MouseEvent) => {
+    if (isMinimized) return;
+    setIsDragging(true);
+    setDragStart({ x: e.clientX, y: e.clientY });
+  };
+
+  const handleResizeStart = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setIsResizing(true);
+    setResizeStart({
+      x: e.clientX,
+      y: e.clientY,
+      width: size.width,
+      height: size.height,
+    });
+  };
+
+  const toggleMinimize = () => {
+    onMinimize(!isMinimized);
+  };
+
+  useEffect(() => {
+    if (isOpen && movementId) {
+      fetchDetails();
+    }
+  }, [isOpen, movementId]);
+
+  const fetchDetails = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(
+        `/api/v1/transactions/accountingvoucher/${movementId}`
+      );
+      const result = await response.json();
+
+      if (result.success) {
+        setDetails(result.data);
+      } else {
+        setError(result.error || "Error al cargar los detalles");
+      }
+    } catch (err) {
+      setError("Error de conexión al cargar los detalles");
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (!isOpen) return null;
+
+  const formatCurrency = (amount: number) => {
+    return new Intl.NumberFormat("es-HN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  };
+
+  const formatDate = (dateString: string) => {
+    return parseLocalDate(dateString).toLocaleDateString("es-ES", {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
+  };
+
+  // Calcular datos para gráficos
+  const chartData = useMemo(() => {
+    if (!details) return null;
+
+    // Porcentaje Debe vs Haber para gráfico de dona
+    const total = details.totales.debe + details.totales.haber;
+    const debePercent = total > 0 ? (details.totales.debe / total) * 100 : 50;
+    const haberPercent = total > 0 ? (details.totales.haber / total) * 100 : 50;
+
+    // Top cuentas por monto
+    const cuentasConMonto = details.lineas.map((linea) => ({
+      nombre: linea.nombre_cuenta,
+      codigo: linea.codigo_cuenta,
+      monto: Math.max(linea.debe, linea.haber),
+      tipo: linea.debe > 0 ? "debe" : "haber",
+    }));
+
+    // Ordenar por monto descendente y tomar top 5
+    const topCuentas = [...cuentasConMonto]
+      .sort((a, b) => b.monto - a.monto)
+      .slice(0, 5);
+
+    const maxMonto = Math.max(...topCuentas.map((c) => c.monto));
+
+    return {
+      debePercent,
+      haberPercent,
+      topCuentas,
+      maxMonto,
+    };
+  }, [details]);
+
+  if (!isOpen) return null;
+
+  // Calcular posición para modales minimizados
+  const getMinimizedStyle = () => {
+    if (!isMinimized) return {};
+    
+    const baseRight = 16; // 4 * 4px (right-4)
+    const baseBottom = 16; // 4 * 4px (bottom-4)
+    const width = 320;
+    const gap = 8; // Espacio entre modales
+    
+    // Posicionar de derecha a izquierda
+    return {
+      width: `${width}px`,
+      right: `${baseRight + (minimizedIndex * (width + gap))}px`,
+      bottom: `${baseBottom}px`,
+      left: 'auto',
+      top: 'auto',
+    };
+  };
+
+  return (
+    <>
+      {/* Backdrop - solo cuando no está minimizado */}
+      {!isMinimized && (
+        <div
+          className="fixed inset-0 bg-black bg-opacity-30 transition-opacity z-40"
+          onClick={onClose}
+        />
+      )}
+
+      {/* Modal */}
+      <div
+        ref={modalRef}
+        className={cn(
+          "fixed bg-white dark:bg-gray-900 shadow-2xl transition-all duration-300",
+          isMinimized
+            ? "rounded-lg animate-in slide-in-from-bottom-4"
+            : "rounded-2xl",
+          (isDragging || isResizing) && "select-none transition-none",
+          isDragging && "shadow-blue-500/50 ring-2 ring-blue-500",
+          isResizing && "shadow-indigo-500/50 ring-2 ring-indigo-500"
+        )}
+        style={{
+          ...(isMinimized
+            ? getMinimizedStyle()
+            : {
+                left: `${position.x}px`,
+                top: `${position.y}px`,
+                width: `${size.width}px`,
+                height: `${size.height}px`,
+              }),
+          zIndex: isMinimized ? 50 : 50 + modalId % 10, // Los no minimizados tienen z-index más alto
+        }}
+      >
+        {/* Header - Draggable */}
+        <div
+          className={cn(
+            "bg-gradient-to-r from-blue-600 to-indigo-600 dark:from-blue-700 dark:to-indigo-700 px-4 py-3 flex items-center justify-between",
+            isMinimized ? "rounded-lg cursor-pointer hover:from-blue-700 hover:to-indigo-700" : "rounded-t-2xl cursor-move",
+            isDragging && "cursor-grabbing"
+          )}
+          onMouseDown={handleDragStart}
+          onClick={isMinimized ? toggleMinimize : undefined}
+        >
+          <div className="flex items-center gap-3 flex-1 min-w-0">
+            {isMinimized && (
+              <div className="flex items-center justify-center w-6 h-6 bg-white/20 rounded-full text-xs font-bold">
+                {minimizedIndex + 1}
+              </div>
+            )}
+            <h2 className="text-sm font-medium text-white flex items-center gap-2 truncate">
+              📄 {isMinimized ? (
+                <span className="flex items-center gap-2">
+                  <span className="font-semibold">#{details?.numero || movementId}</span>
+                  {details && (
+                    <>
+                      <span className="text-xs opacity-75">•</span>
+                      <span className="text-xs opacity-90 truncate">{details.concepto}</span>
+                    </>
+                  )}
+                </span>
+              ) : (
+                'Detalles del Comprobante'
+              )}
+            </h2>
+          </div>
+          <div className="flex items-center gap-2">
+            {!isMinimized && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleMinimize();
+                }}
+                className="text-white hover:bg-white/20 rounded p-1.5 transition-colors"
+                title="Minimizar"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
+                </svg>
+              </button>
+            )}
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose();
+              }}
+              className="text-white hover:bg-white/20 rounded p-1.5 transition-colors"
+              title="Cerrar"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        {/* Content - solo visible cuando no está minimizado */}
+        {!isMinimized && (
+          <>
+            {/* Barra de control: Switch de vista + Botón Print */}
+            <div className="px-6 py-3 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 flex items-center justify-between">
+              <div className="flex items-center gap-4">
+                {/* Switch de Vista */}
+                <div className="flex items-center gap-3">
+                  <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Vista:</span>
+                  <button
+                    onClick={() => setViewMode('classic')}
+                    className={cn(
+                      "px-3 py-1.5 text-xs font-medium rounded-lg transition-all",
+                      viewMode === 'classic'
+                        ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md"
+                        : "bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-600"
+                    )}
+                  >
+                    📄 Clásica
+                  </button>
+                  <button
+                    onClick={() => setViewMode('modern')}
+                    className={cn(
+                      "px-3 py-1.5 text-xs font-medium rounded-lg transition-all",
+                      viewMode === 'modern'
+                        ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md"
+                        : "bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-600"
+                    )}
+                  >
+                    ✨ Moderna
+                  </button>
+                </div>
+              </div>
+              
+              {/* Botón Print - solo visible en vista clásica */}
+              {viewMode === 'classic' && (
+                <button
+                  onClick={() => handlePrint({
+                    containerId: `modal-receipt-${modalId}`,
+                    documentTitle: `Comprobante_${details?.numero || movementId}`,
+                    orientation: 'portrait',
+                    customStyles: `
+                      /* === LAYOUT CON FOOTER AL PIE === */
+                      
+                      #modal-receipt-${modalId} {
+                        display: flex;
+                        flex-direction: column;
+                        min-height: 100vh;
+                      }
+                      
+                      /* Tabla crece */
+                      .shadow-md {
+                        flex: 1;
+                      }
+                      
+                      /* Footer al pie con margin-top auto */
+                      .footer-totales {
+                        margin-top: auto;
+                        page-break-inside: avoid;
+                      }
+                      
+                      /* === BORDES DELGADOS === */
+                      * {
+                        border-color: #000 !important;
+                      }
+                      
+                      .border-2, .border {
+                        border-width: 1px !important;
+                      }
+                      
+                      .border-r-2, .border-r {
+                        border-right: 1px solid #000 !important;
+                      }
+                      
+                      .border-b-2, .border-b {
+                        border-bottom: 1px solid #000 !important;
+                      }
+                      
+                      .border-t-2, .border-t {
+                        border-top: 1px solid #000 !important;
+                      }
+                      
+                      /* === TABLA === */
+                      table {
+                        width: 100% !important;
+                        border: 1px solid #000 !important;
+                        border-collapse: collapse !important;
+                      }
+                      
+                      th, td {
+                        border: 0.5px solid #000 !important;
+                        padding: 4px 6px !important;
+                        font-size: 10pt !important;
+                        line-height: 1.3 !important;
+                        color: #000 !important;
+                      }
+                      
+                      th {
+                        font-weight: 700 !important;
+                        font-size: 11pt !important;
+                      }
+                      
+                      /* === TIPOGRAFÍA === */
+                      h1 {
+                        font-size: 14pt !important;
+                        font-weight: 700 !important;
+                      }
+                      
+                      .text-xl { font-size: 12pt !important; }
+                      .text-lg { font-size: 11pt !important; }
+                      .text-base { font-size: 10pt !important; }
+                      .text-sm { font-size: 9pt !important; }
+                      .text-xs { font-size: 8.5pt !important; }
+                      
+                      .font-mono {
+                        font-weight: 600 !important;
+                      }
+                      
+                      /* === FOOTER TOTALES === */
+                      .footer-totales {
+                        border: 1px solid #000 !important;
+                      }
+                      
+                      .footer-totales .text-xl {
+                        font-size: 13pt !important;
+                        font-weight: 800 !important;
+                      }
+                      
+                      /* === FONDOS === */
+                      .bg-gray-50, .bg-gray-100 {
+                        background-color: #f5f5f5 !important;
+                      }
+                      
+                      .bg-yellow-50 {
+                        background-color: #fffbeb !important;
+                      }
+                      
+                      /* === ESPACIADO === */
+                      .p-6 { padding: 8px !important; }
+                      .p-4, .p-3 { padding: 6px !important; }
+                      .p-2 { padding: 4px !important; }
+                      
+                      .px-2, .px-3 { padding-left: 6px !important; padding-right: 6px !important; }
+                      .py-2, .py-3, .py-4 { padding-top: 4px !important; padding-bottom: 4px !important; }
+                      
+                      .mb-4, .mb-3, .mb-2 { margin-bottom: 4px !important; }
+                      .mt-4, .mt-3, .mt-2 { margin-top: 4px !important; }
+                      
+                      .shadow-md, .shadow-lg {
+                        box-shadow: none !important;
+                      }
+                      
+                      /* === SALTOS DE PÁGINA === */
+                      .border-2.mb-4 {
+                        page-break-inside: avoid !important;
+                        page-break-after: avoid !important;
+                      }
+                      
+                      tr {
+                        page-break-inside: avoid !important;
+                      }
+                    `
+                  })}
+                      /* === CONFIGURACIÓN DE PÁGINA CON FOOTER REAL === */
+                      @page {
+                        margin: 0.5in 0.4in 2.5in 0.4in; /* Espacio de 2.5in al fondo para footer */
+                        size: letter portrait;
+                      }
+                      
+                      /* === ANCHO COMPLETO Y ESTRUCTURA === */
+                      * {
+                        box-sizing: border-box !important;
+                      }
+                      
+                      html, body {
+                        width: 100% !important;
+                        margin: 0 !important;
+                        padding: 0 !important;
+                        background: white !important;
+                      }
+                      
+                      /* Forzar TODO a ancho completo */
+                      body > *,
+                      body > div,
+                      body > div > *,
+                      .max-w-6xl,
+                      .max-w-5xl,
+                      .max-w-4xl,
+                      .container {
+                        max-width: 100% !important;
+                        width: 100% !important;
+                        margin-left: 0 !important;
+                        margin-right: 0 !important;
+                      }
+                      
+                      /* === BORDES UNIVERSALES === */
+                      * {
+                        border-color: #000 !important;
+                        -webkit-print-color-adjust: exact !important;
+                        print-color-adjust: exact !important;
+                      }
+                      
+                      /* TABLA con bordes delgados */
+                      table,
+                      table.w-full {
+                        width: 100% !important;
+                        border: 1px solid #000 !important;
+                        border-collapse: collapse !important;
+                        margin: 0 !important;
+                        padding: 0 !important;
+                      }
+                      
+                      /* === BORDES DELGADOS === */
+                      .border-2 {
+                        border-width: 1px !important;
+                        border-style: solid !important;
+                        border-color: #000 !important;
+                      }
+                      
+                      .border-r-2, .border-r {
+                        border-right: 1px solid #000 !important;
+                      }
+                      
+                      .border-b-2, .border-b {
+                        border-bottom: 1px solid #000 !important;
+                      }
+                      
+                      .border-t-2, .border-t {
+                        border-top: 1px solid #000 !important;
+                      }
+                      
+                      .border-black {
+                        border-color: #000 !important;
+                      }
+                      
+                      /* === TABLA === */
+                      table {
+                        border: 1px solid #000 !important;
+                        page-break-inside: auto !important;
+                      }
+                      
+                      /* TAMAÑOS DE LETRA MÁS GRANDES Y LEGIBLES */
+                      th, td {
+                        border: 0.5px solid #000 !important;
+                        padding: 4px 6px !important;
+                        font-size: 10pt !important;
+                        line-height: 1.3 !important;
+                        color: #000 !important;
+                      }
+                      
+                      th {
+                        font-weight: 700 !important;
+                        font-size: 11pt !important;
+                      }
+                      
+                      /* === ESTRUCTURA DE TABLA === */
+                      thead {
+                        display: table-header-group !important;
+                      }
+                      
+                      tbody {
+                        display: table-row-group !important;
+                      }
+                      
+                      tr {
+                        page-break-inside: avoid !important;
+                      }
+                      
+                      /* === LAYOUT PARA FOOTER AL PIE DE PÁGINA === */
+                      
+                      /* Contenedor principal */
+                      #modal-receipt-${modalId} {
+                        position: relative !important;
+                        min-height: 100vh !important;
+                      }
+                      
+                      /* Footer con posición fija al final de CADA página */
+                      .footer-totales {
+                        position: fixed !important;
+                        bottom: 0 !important;
+                        left: 0 !important;
+                        right: 0 !important;
+                        width: 100% !important;
+                        margin: 0 !important;
+                        padding: 0 0.4in !important; /* Mismo padding que los márgenes laterales */
+                        page-break-inside: avoid !important;
+                        break-inside: avoid !important;
+                        background: white !important;
+                      }
+                      
+                      /* Compensar espacio del footer fijo */
+                      .shadow-md {
+                        margin-bottom: 2.5in !important;
+                        padding-bottom: 0.5in !important;
+                      }
+                      
+                      /* Totales más destacados */
+                      .footer-totales .font-bold {
+                        font-size: 13pt !important;
+                        font-weight: 800 !important;
+                      }
+                      
+                      .footer-totales .text-xl {
+                        font-size: 14pt !important;
+                        font-weight: 800 !important;
+                      }
+                      
+                      /* === BORDES PERFECTOS EN FOOTER === */
+                      
+                      .footer-totales .border {
+                        border-width: 1px !important;
+                        border-color: #000 !important;
+                      }
+                      
+                      /* === COLORES Y FONDOS === */
+                      body, p, span, div, td, th {
+                        color: #000 !important;
+                      }
+                      
+                      .bg-gray-50, .bg-gray-100 {
+                        background-color: #f5f5f5 !important;
+                        -webkit-print-color-adjust: exact !important;
+                        print-color-adjust: exact !important;
+                      }
+                      
+                      .bg-yellow-50 {
+                        background-color: #fffef0 !important;
+                        -webkit-print-color-adjust: exact !important;
+                        print-color-adjust: exact !important;
+                      }
+                      
+                      [class*="gradient"] {
+                        background: #f8f8f8 !important;
+                        -webkit-print-color-adjust: exact !important;
+                        print-color-adjust: exact !important;
+                      }
+                      
+                      /* === TIPOGRAFÍA MÁS LEGIBLE === */
+                      h1 { 
+                        font-size: 14pt !important;
+                        margin: 4px 0 !important;
+                        line-height: 1.3 !important;
+                        font-weight: 700 !important;
+                      }
+                      
+                      /* Tamaños más grandes para mejor legibilidad */
+                      .text-xl { font-size: 11pt !important; }
+                      .text-lg { font-size: 10.5pt !important; }
+                      .text-base { font-size: 10pt !important; }
+                      .text-sm { font-size: 9pt !important; }
+                      .text-xs { font-size: 8.5pt !important; }
+                      
+                      /* Código de cuenta y números más visibles */
+                      .font-mono {
+                        font-weight: 600 !important;
+                        font-size: 10.5pt !important;
+                      }
+                      
+                      .font-semibold, .font-bold {
+                        font-weight: 700 !important;
+                      }
+                      
+                      /* === ESPACIADO COMPACTO === */
+                      .p-6 { padding: 6px !important; }
+                      .p-4 { padding: 4px !important; }
+                      .p-3, .p-2 { padding: 3px !important; }
+                      
+                      .px-2 { padding-left: 6px !important; padding-right: 6px !important; }
+                      
+                      .py-4, .py-3 { padding-top: 4px !important; padding-bottom: 4px !important; }
+                      .py-2 { padding-top: 3px !important; padding-bottom: 3px !important; }
+                      
+                      .mb-6, .mb-4 { margin-bottom: 3px !important; }
+                      .mb-3, .mb-2 { margin-bottom: 2px !important; }
+                      .mt-3, .mt-2 { margin-top: 2px !important; }
+                      
+                      .space-y-0\\.5 > * + * { margin-top: 1px !important; }
+                      
+                      .gap-4, .gap-3, .gap-2 { gap: 2px !important; }
+                      
+                      /* === SALTOS DE PÁGINA === */
+                      
+                      /* NO dividir el encabezado del comprobante */
+                      .border-2.mb-4,
+                      div.border-2:first-child {
+                        page-break-inside: avoid !important;
+                        page-break-after: avoid !important;
+                      }
+                      
+                      /* Permitir división de filas normales */
+                      tbody tr {
+                        page-break-inside: auto !important;
+                        page-break-after: auto !important;
+                      }
+                      
+                      /* === ELIMINAR EFECTOS VISUALES === */
+                      .shadow-md, .shadow-lg {
+                        box-shadow: none !important;
+                      }
+                    `
+                  })}
+                  className="px-4 py-1.5 bg-green-600 hover:bg-green-700 text-white text-xs font-medium rounded-lg transition-colors flex items-center gap-2"
+                  title="Imprimir comprobante"
+                >
+                  🖨️ Imprimir
+                </button>
+              )}
+            </div>
+
+            <div
+              className="px-6 py-4 overflow-y-auto"
+              style={{ height: `calc(${size.height}px - 180px)` }}
+            >
+            {loading && (
+              <div className="flex flex-col items-center justify-center py-8">
+                <div className="animate-spin inline-block w-10 h-10 border-4 border-current border-t-transparent rounded-full text-blue-600"></div>
+                <p className="mt-3 text-sm text-gray-600 dark:text-gray-400">
+                  Cargando detalles...
+                </p>
+              </div>
+            )}
+
+            {error && (
+              <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 text-center">
+                <div className="text-red-600 dark:text-red-400 text-base mb-1">
+                  ⚠️ Error
+                </div>
+                <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+              </div>
+            )}
+
+            {details && (
+              <>
+                {/* Vista Clásica - Para contadores tradicionales */}
+                {viewMode === 'classic' && (
+                  <div 
+                    id={`modal-receipt-${modalId}`}
+                    className="bg-white text-black p-6 max-w-6xl mx-auto"
+                  >
+                    {/* Encabezado con diseño mejorado - MÁS COMPACTO */}
+                    <div className="border-2 border-black mb-4 shadow-lg">
+                      <div className="text-center py-3 border-b-2 border-black bg-gradient-to-b from-gray-50 to-white">
+                        <h1 className="text-lg font-light tracking-wide uppercase mb-1 text-gray-900" style={{ fontFamily: 'Georgia, serif' }}>
+                          CENTRO INDUSTRIAL HERMACO, S.A. DE C.V.
+                        </h1>
+                        <p className="text-xs font-semibold tracking-wider uppercase text-gray-900">
+                          Comprobante Contable No.
+                        </p>
+                      </div>
+                      
+                      <div className="grid grid-cols-3 bg-white">
+                        <div className="col-span-2 p-2 border-r-2 border-black border-b-2">
+                          <div className="text-xs font-light">
+                            <span className="font-bold text-sm text-gray-900">E</span>{' '}
+                            <span className="font-mono text-sm tracking-wide text-gray-900">{details.numero}</span>
+                          </div>
+                        </div>
+                        <div className="p-2 border-b-2 border-black bg-gray-50">
+                          <div className="text-xs leading-snug space-y-0.5 font-light">
+                            <div className="flex justify-between">
+                              <span className="font-semibold text-gray-900">Página</span>
+                              <span className="font-mono text-gray-900">1</span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="font-semibold text-gray-900">Fecha</span>
+                              <span className="font-mono text-gray-900">{new Date().toLocaleDateString('es-HN')}</span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="font-semibold text-gray-900">Hora</span>
+                              <span className="font-mono text-gray-900">{new Date().toLocaleTimeString('es-HN', { hour: '2-digit', minute: '2-digit' })}</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      
+                      <div className="p-2 bg-gray-50">
+                        <div className="text-xs font-light">
+                          <span className="font-semibold text-gray-900">FECHA COMPROBANTE:</span>{' '}
+                          <span className="font-mono tracking-wide text-gray-900">{details.fecha}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Tabla de Cuentas Contables con diseño mejorado - MÁS COMPACTA */}
+                    <div className="shadow-md">
+                      <table className="w-full border-2 border-black text-black mb-4">
+                        <thead>
+                          <tr className="border-b-2 border-black bg-gradient-to-b from-gray-100 to-gray-50">
+                            <th className="border-r-2 border-black px-2 py-2 text-left text-xs font-bold uppercase tracking-wider text-gray-900">
+                              Cuenta Contable
+                            </th>
+                            <th className="border-r-2 border-black px-2 py-2 text-left text-xs font-bold uppercase tracking-wider text-gray-900">
+                              Concepto
+                            </th>
+                            <th className="border-r-2 border-black px-2 py-2 text-right text-xs font-bold uppercase tracking-wider text-gray-900">
+                              Debe
+                            </th>
+                            <th className="px-2 py-2 text-right text-xs font-bold uppercase tracking-wider text-gray-900">
+                              Haber
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {details.lineas.map((linea: AccountingLine, idx: number) => (
+                            <tr 
+                              key={idx} 
+                              className={cn(
+                                "border-b border-black transition-colors",
+                                idx % 2 === 0 ? "bg-white" : "bg-gray-50/50"
+                              )}
+                            >
+                              <td className="border-r-2 border-black px-2 py-2 text-xs align-top">
+                                <div className="font-mono font-bold text-sm text-gray-900">{linea.codigo_cuenta}</div>
+                                <div className="text-xs font-normal text-gray-800 mt-0.5 leading-tight">{linea.nombre_cuenta}</div>
+                              </td>
+                              <td className="border-r-2 border-black px-2 py-2 text-xs align-top font-normal text-gray-900">
+                                {linea.descripcion || details.concepto}
+                              </td>
+                              <td className="border-r-2 border-black px-2 py-2 text-right text-xs align-top">
+                                {linea.debe > 0 ? (
+                                  <span className="font-mono font-semibold text-gray-900">{formatCurrency(linea.debe)}</span>
+                                ) : (
+                                  <span className="text-gray-400">-</span>
+                                )}
+                              </td>
+                              <td className="px-2 py-2 text-right text-xs align-top">
+                                {linea.haber > 0 ? (
+                                  <span className="font-mono font-semibold text-gray-900">{formatCurrency(linea.haber)}</span>
+                                ) : (
+                                  <span className="text-gray-400">-</span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* FOOTER - Totales que se imprimirán al pie de página */}
+                    <div className="footer-totales">
+                      <div className="border-2 border-black bg-gradient-to-b from-gray-100 to-white">
+                        <div className="grid grid-cols-4">
+                          {/* Columna 1 y 2: TOTALES y Firmas */}
+                          <div className="col-span-2 border-r border-black px-3 py-4">
+                            <div className="font-bold text-gray-900 mb-4 tracking-wide text-base">TOTALES...</div>
+                            <div className="grid grid-cols-3 gap-0 mt-3 text-xs border-t border-black pt-2">
+                              <div className="text-center border-r border-black px-2">
+                                <div className="font-normal text-gray-900 mb-1">
+                                  Hecho por.
+                                </div>
+                                <div className="h-8 mt-2 border-b border-gray-400"></div>
+                              </div>
+                              <div className="text-center border-r border-black px-2">
+                                <div className="font-normal text-gray-900 mb-1">
+                                  Revisado
+                                </div>
+                                <div className="h-8 mt-2 border-b border-gray-400"></div>
+                              </div>
+                              <div className="text-center px-2">
+                                <div className="font-normal text-gray-900 mb-1">
+                                  Autorizado
+                                </div>
+                                <div className="h-8 mt-2 border-b border-gray-400"></div>
+                              </div>
+                            </div>
+                          </div>
+                          
+                          {/* Columna 3: DEBE */}
+                          <div className="border-r border-black px-3 py-4 bg-white">
+                            <div className="text-xs font-semibold text-gray-700 mb-2 text-center">DEBE</div>
+                            <div className="font-mono font-bold text-xl text-gray-900 bg-yellow-50 px-3 py-3 text-center border border-gray-400 rounded">
+                              {formatCurrency(details.totales.debe)}
+                            </div>
+                          </div>
+                          
+                          {/* Columna 4: HABER */}
+                          <div className="px-3 py-4 bg-white">
+                            <div className="text-xs font-semibold text-gray-700 mb-2 text-center">HABER</div>
+                            <div className="font-mono font-bold text-xl text-gray-900 bg-yellow-50 px-3 py-3 text-center border border-gray-400 rounded">
+                              {formatCurrency(details.totales.haber)}
+                            </div>
+                          </div>
+                        </div>
+                        
+                        {/* Información adicional */}
+                        <div className="border-t border-black px-3 py-2 bg-gray-50 text-xs text-gray-700">
+                          <div className="grid grid-cols-2 gap-3">
+                            <div>
+                              <span className="font-semibold">Cuenta Bancaria:</span>{' '}
+                              <span className="font-mono">{details.cuenta_banco_id}</span> - {details.cuenta_banco_nombre}
+                            </div>
+                            <div className="text-right">
+                              <span className="font-semibold">Moneda:</span>{' '}
+                              <span className="font-mono font-bold">{details.moneda}</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Vista Moderna - Para usuarios jóvenes */}
+                {viewMode === 'modern' && (
+              <div 
+                id={`modal-receipt-${modalId}`}
+                className="space-y-4"
+              >
+                {/* Información General */}
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <div className="bg-gradient-to-br from-blue-50 to-indigo-50 dark:from-blue-900/20 dark:to-indigo-900/20 rounded-lg p-3 border border-blue-200 dark:border-blue-800">
+                    <div className="text-xs font-light text-gray-600 dark:text-gray-400 mb-1">
+                      Número de Comprobante
+                    </div>
+                    <div className="text-lg font-semibold text-blue-600 dark:text-blue-400">
+                      {details.numero}
+                    </div>
+                  </div>
+
+                  <div className="bg-gradient-to-br from-purple-50 to-pink-50 dark:from-purple-900/20 dark:to-pink-900/20 rounded-lg p-3 border border-purple-200 dark:border-purple-800">
+                    <div className="text-xs font-light text-gray-600 dark:text-gray-400 mb-1">
+                      Tipo de Movimiento
+                    </div>
+                    <div className="text-base font-semibold text-purple-600 dark:text-purple-400">
+                      {details.tipo}
+                    </div>
+                  </div>
+
+                  <div className="bg-gradient-to-br from-green-50 to-emerald-50 dark:from-green-900/20 dark:to-emerald-900/20 rounded-lg p-3 border border-green-200 dark:border-green-800">
+                    <div className="text-xs font-light text-gray-600 dark:text-gray-400 mb-1">
+                      Fecha
+                    </div>
+                    <div className="text-base font-semibold text-green-600 dark:text-green-400">
+                      {formatDate(details.fecha)}
+                    </div>
+                  </div>
+
+                  <div className="bg-gradient-to-br from-orange-50 to-amber-50 dark:from-orange-900/20 dark:to-amber-900/20 rounded-lg p-3 border border-orange-200 dark:border-orange-800">
+                    <div className="text-xs font-light text-gray-600 dark:text-gray-400 mb-1">
+                      Moneda
+                    </div>
+                    <div className="text-base font-semibold text-orange-600 dark:text-orange-400">
+                      {details.moneda}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Concepto */}
+                <div className="bg-gray-50 dark:bg-gray-800/50 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
+                  <div className="text-xs font-light text-gray-600 dark:text-gray-400 mb-1">
+                    Concepto
+                  </div>
+                  <div className="text-gray-800 dark:text-gray-200 font-normal text-sm">
+                    {details.concepto}
+                  </div>
+                </div>
+
+                {/* Cuenta Banco */}
+                <div className="bg-indigo-50 dark:bg-indigo-900/20 rounded-lg p-3 border border-indigo-200 dark:border-indigo-800">
+                  <div className="text-xs font-light text-gray-600 dark:text-gray-400 mb-1">
+                    Cuenta Bancaria
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="text-base font-medium text-indigo-600 dark:text-indigo-400">
+                      {details.cuenta_banco_nombre}
+                    </div>
+                    <div className="font-mono text-xs bg-white dark:bg-gray-800 px-2 py-1 rounded border border-indigo-300 dark:border-indigo-700">
+                      {details.cuenta_banco_id}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Detalle Contable */}
+                <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
+                  <div className="bg-gradient-to-r from-slate-700 to-slate-600 px-4 py-2">
+                    <h3 className="text-sm font-medium text-white">
+                      📋 Detalle Contable
+                    </h3>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-100 dark:bg-slate-800 border-b border-gray-200 dark:border-gray-700">
+                        <tr>
+                          <th className="px-3 py-2 text-left font-medium text-gray-700 dark:text-gray-300">
+                            Código
+                          </th>
+                          <th className="px-3 py-2 text-left font-medium text-gray-700 dark:text-gray-300">
+                            Cuenta
+                          </th>
+                          <th className="px-3 py-2 text-left font-medium text-gray-700 dark:text-gray-300">
+                            Descripción
+                          </th>
+                          <th className="px-3 py-2 text-right font-medium text-gray-700 dark:text-gray-300">
+                            Debe
+                          </th>
+                          <th className="px-3 py-2 text-right font-medium text-gray-700 dark:text-gray-300">
+                            Haber
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {details.lineas.map((linea: AccountingLine, idx: number) => (
+                          <tr
+                            key={idx}
+                            className="border-b border-gray-100 dark:border-gray-700 hover:bg-slate-50 dark:hover:bg-slate-900/30 transition-colors"
+                          >
+                            <td className="px-3 py-2 font-mono text-gray-600 dark:text-gray-400">
+                              {linea.codigo_cuenta}
+                            </td>
+                            <td className="px-3 py-2 font-normal text-gray-800 dark:text-gray-200">
+                              {linea.nombre_cuenta}
+                            </td>
+                            <td className="px-3 py-2 font-normal text-gray-600 dark:text-gray-400">
+                              {linea.descripcion}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono text-green-600 dark:text-green-400">
+                              {linea.debe > 0 ? formatCurrency(linea.debe) : '-'}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono text-red-600 dark:text-red-400">
+                              {linea.haber > 0 ? formatCurrency(linea.haber) : '-'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Totales */}
+                <div className="bg-gradient-to-r from-blue-100 to-indigo-100 dark:from-blue-900/30 dark:to-indigo-900/30 rounded-lg p-4 border border-blue-300 dark:border-blue-700">
+                  <h3 className="text-sm font-medium text-gray-800 dark:text-gray-200 mb-3">
+                    💰 Totales
+                  </h3>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="bg-white dark:bg-gray-800 rounded-lg p-3 text-center border border-green-300 dark:border-green-700">
+                      <div className="text-xs text-gray-600 dark:text-gray-400 mb-1">
+                        Total Debe
+                      </div>
+                      <div className="text-lg font-semibold text-green-600 dark:text-green-400">
+                        {formatCurrency(details.totales.debe)}
+                      </div>
+                    </div>
+                    <div className="bg-white dark:bg-gray-800 rounded-lg p-3 text-center border border-red-300 dark:border-red-700">
+                      <div className="text-xs text-gray-600 dark:text-gray-400 mb-1">
+                        Total Haber
+                      </div>
+                      <div className="text-lg font-semibold text-red-600 dark:text-red-400">
+                        {formatCurrency(details.totales.haber)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Análisis Visual */}
+                {chartData && (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {/* Gráfico de Dona - Distribución Debe/Haber */}
+                    <div className="bg-gradient-to-br from-purple-50 to-pink-50 dark:from-purple-900/20 dark:to-pink-900/20 rounded-lg p-4 border border-purple-200 dark:border-purple-800">
+                      <h3 className="text-sm font-medium text-gray-800 dark:text-gray-200 mb-4 text-center">
+                        📊 Distribución Contable
+                      </h3>
+                      <div className="flex items-center justify-center">
+                        {/* SVG Dona Chart */}
+                        <div className="relative w-48 h-48">
+                          <svg className="w-full h-full transform -rotate-90" viewBox="0 0 100 100">
+                            {/* Círculo de fondo */}
+                            <circle
+                              cx="50"
+                              cy="50"
+                              r="40"
+                              fill="none"
+                              stroke="#e5e7eb"
+                              strokeWidth="20"
+                              className="dark:stroke-gray-700"
+                            />
+                            {/* Debe (verde) */}
+                            <circle
+                              cx="50"
+                              cy="50"
+                              r="40"
+                              fill="none"
+                              stroke="#10b981"
+                              strokeWidth="20"
+                              strokeDasharray={`${(chartData.debePercent * 251.2) / 100} 251.2`}
+                              className="transition-all duration-500"
+                            />
+                            {/* Haber (rojo) */}
+                            <circle
+                              cx="50"
+                              cy="50"
+                              r="40"
+                              fill="none"
+                              stroke="#ef4444"
+                              strokeWidth="20"
+                              strokeDasharray={`${(chartData.haberPercent * 251.2) / 100} 251.2`}
+                              strokeDashoffset={`${-(chartData.debePercent * 251.2) / 100}`}
+                              className="transition-all duration-500"
+                            />
+                          </svg>
+                          {/* Porcentaje central */}
+                          <div className="absolute inset-0 flex items-center justify-center">
+                            <div className="text-center">
+                              <div className="text-xl font-semibold text-gray-800 dark:text-gray-200">
+                                {chartData.debePercent.toFixed(0)}%
+                              </div>
+                              <div className="text-xs text-gray-500 dark:text-gray-400">
+                                Debe
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      {/* Leyenda */}
+                      <div className="mt-4 space-y-2">
+                        <div className="flex items-center justify-between px-3 py-2 bg-white dark:bg-gray-800 rounded-lg">
+                          <div className="flex items-center gap-2">
+                            <div className="w-3 h-3 rounded-full bg-green-500"></div>
+                            <span className="text-xs font-normal text-gray-700 dark:text-gray-300">
+                              Debe
+                            </span>
+                          </div>
+                          <span className="text-xs font-medium text-green-600 dark:text-green-400">
+                            {formatCurrency(details.totales.debe)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between px-3 py-2 bg-white dark:bg-gray-800 rounded-lg">
+                          <div className="flex items-center gap-2">
+                            <div className="w-3 h-3 rounded-full bg-red-500"></div>
+                            <span className="text-xs font-normal text-gray-700 dark:text-gray-300">
+                              Haber
+                            </span>
+                          </div>
+                          <span className="text-xs font-medium text-red-600 dark:text-red-400">
+                            {formatCurrency(details.totales.haber)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Gráfico de Barras - Top Cuentas */}
+                    <div className="bg-gradient-to-br from-blue-50 to-indigo-50 dark:from-blue-900/20 dark:to-indigo-900/20 rounded-lg p-4 border border-blue-200 dark:border-blue-800">
+                      <h3 className="text-sm font-medium text-gray-800 dark:text-gray-200 mb-4 text-center">
+                        📈 Top 5 Cuentas por Monto
+                      </h3>
+                      <div className="space-y-3">
+                        {chartData.topCuentas.map((cuenta, index) => {
+                          const widthPercent = (cuenta.monto / chartData.maxMonto) * 100;
+                          return (
+                            <div key={index} className="space-y-1">
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="font-mono font-medium text-gray-700 dark:text-gray-300">
+                                  {cuenta.codigo}
+                                </span>
+                                <span className="font-medium text-gray-600 dark:text-gray-400">
+                                  {formatCurrency(cuenta.monto)}
+                                </span>
+                              </div>
+                              <div className="text-xs text-gray-600 dark:text-gray-400 truncate">
+                                {cuenta.nombre}
+                              </div>
+                              <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden">
+                                <div
+                                  className={cn(
+                                    "h-full rounded-full transition-all duration-500",
+                                    cuenta.tipo === "debe"
+                                      ? "bg-gradient-to-r from-green-400 to-emerald-500"
+                                      : "bg-gradient-to-r from-red-400 to-rose-500"
+                                  )}
+                                  style={{ width: `${widthPercent}%` }}
+                                ></div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+                )}
+              </>
+            )}
+            </div>
+            
+            {/* Versión oculta SOLO para impresión - siempre disponible */}
+            {details && (
+              <div id="printable-receipt" className="hidden print:block bg-white text-black p-8 max-w-6xl mx-auto">
+                {/* Encabezado con diseño mejorado */}
+                <div className="border-2 border-black mb-6 shadow-lg">
+                  <div className="text-center py-4 border-b-2 border-black bg-gradient-to-b from-gray-50 to-white">
+                    <h1 className="text-xl font-light tracking-wide uppercase mb-1" style={{ fontFamily: 'Georgia, serif' }}>
+                      CENTRO INDUSTRIAL HERMACO, S.A. DE C.V.
+                    </h1>
+                    <p className="text-sm font-semibold tracking-wider uppercase text-gray-700">
+                      Comprobante Contable No.
+                    </p>
+                  </div>
+                  
+                  <div className="grid grid-cols-3 bg-white">
+                    <div className="col-span-2 p-3 border-r-2 border-black border-b-2">
+                      <div className="text-sm font-light">
+                        <span className="font-bold text-base">E</span>{' '}
+                        <span className="font-mono text-base tracking-wide">{details.numero}</span>
+                      </div>
+                    </div>
+                    <div className="p-3 border-b-2 border-black bg-gray-50">
+                      <div className="text-xs leading-relaxed space-y-0.5 font-light">
+                        <div className="flex justify-between">
+                          <span className="font-semibold">Página</span>
+                          <span className="font-mono">1</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="font-semibold">Fecha</span>
+                          <span className="font-mono">{new Date().toLocaleDateString('es-HN')}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="font-semibold">Hora</span>
+                          <span className="font-mono">{new Date().toLocaleTimeString('es-HN', { hour: '2-digit', minute: '2-digit' })}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  
+                  <div className="p-3 bg-gray-50">
+                    <div className="text-sm font-light">
+                      <span className="font-semibold">FECHA COMPROBANTE:</span>{' '}
+                      <span className="font-mono tracking-wide">{details.fecha}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Tabla de Cuentas Contables con diseño mejorado */}
+                <div className="shadow-md">
+                  <table className="w-full border-2 border-black text-black mb-6">
+                    <thead>
+                      <tr className="border-b-2 border-black bg-gradient-to-b from-gray-100 to-gray-50">
+                        <th className="border-r-2 border-black px-3 py-2.5 text-left text-xs font-bold uppercase tracking-wider text-gray-800">
+                          Cuenta Contable
+                        </th>
+                        <th className="border-r-2 border-black px-3 py-2.5 text-left text-xs font-bold uppercase tracking-wider text-gray-800">
+                          Concepto
+                        </th>
+                        <th className="border-r-2 border-black px-3 py-2.5 text-right text-xs font-bold uppercase tracking-wider text-gray-800">
+                          Debe
+                        </th>
+                        <th className="px-3 py-2.5 text-right text-xs font-bold uppercase tracking-wider text-gray-800">
+                          Haber
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {details.lineas.map((linea: AccountingLine, idx: number) => (
+                        <tr 
+                          key={idx} 
+                          className={cn(
+                            "border-b border-black transition-colors",
+                            idx % 2 === 0 ? "bg-white" : "bg-gray-50/50"
+                          )}
+                        >
+                          <td className="border-r-2 border-black px-3 py-2.5 text-xs align-top">
+                            <div className="font-mono font-bold text-sm text-gray-900">{linea.codigo_cuenta}</div>
+                            <div className="text-xs font-light text-gray-700 mt-1 leading-tight">{linea.nombre_cuenta}</div>
+                          </td>
+                          <td className="border-r-2 border-black px-3 py-2.5 text-xs align-top font-light text-gray-800">
+                            {linea.descripcion || details.concepto}
+                          </td>
+                          <td className="border-r-2 border-black px-3 py-2.5 text-right text-xs align-top">
+                            {linea.debe > 0 ? (
+                              <span className="font-mono font-semibold text-gray-900">{formatCurrency(linea.debe)}</span>
+                            ) : (
+                              <span className="text-gray-400">-</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-xs align-top">
+                            {linea.haber > 0 ? (
+                              <span className="font-mono font-semibold text-gray-900">{formatCurrency(linea.haber)}</span>
+                            ) : (
+                              <span className="text-gray-400">-</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                      
+                      {/* Fila de Totales con diseño mejorado */}
+                      <tr className="border-t-2 border-black bg-gradient-to-b from-gray-100 to-white">
+                        <td className="border-r-2 border-black px-3 py-4 text-sm" colSpan={2}>
+                          <div className="font-bold text-gray-900 mb-4 tracking-wide">TOTALES...</div>
+                          <div className="grid grid-cols-3 gap-6 mt-3 text-xs font-light">
+                            <div className="text-center">
+                              <div className="border-t-2 border-black pt-2 pb-1 font-light text-gray-700">
+                                Hecho por.
+                              </div>
+                              <div className="h-4"></div>
+                            </div>
+                            <div className="text-center">
+                              <div className="border-t-2 border-black pt-2 pb-1 font-light text-gray-700">
+                                Revisado
+                              </div>
+                              <div className="h-4"></div>
+                            </div>
+                            <div className="text-center">
+                              <div className="border-t-2 border-black pt-2 pb-1 font-light text-gray-700">
+                                Autorizado
+                              </div>
+                              <div className="h-4"></div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="border-r-2 border-black px-3 py-4 text-right text-sm align-top">
+                          <div className="font-mono font-bold text-base text-gray-900 bg-yellow-50 px-2 py-1 rounded">
+                            {formatCurrency(details.totales.debe)}
+                          </div>
+                        </td>
+                        <td className="px-3 py-4 text-right text-sm align-top">
+                          <div className="font-mono font-bold text-base text-gray-900 bg-yellow-50 px-2 py-1 rounded">
+                            {formatCurrency(details.totales.haber)}
+                          </div>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Información adicional del comprobante */}
+                <div className="mt-4 pt-4 border-t-2 border-gray-300 text-xs text-gray-600 font-light">
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <span className="font-semibold">Cuenta Bancaria:</span>{' '}
+                      <span className="font-mono">{details.cuenta_banco_id}</span> - {details.cuenta_banco_nombre}
+                    </div>
+                    <div className="text-right">
+                      <span className="font-semibold">Moneda:</span>{' '}
+                      <span className="font-mono font-bold">{details.moneda}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+            
+            {/* Footer */}
+            <div className="bg-gray-50 dark:bg-gray-800 px-6 py-3 rounded-b-2xl border-t border-gray-200 dark:border-gray-700">
+              <div className="flex justify-between items-center">
+                <div className="text-xs text-gray-500 dark:text-gray-400">
+                  Arrastra desde la barra superior para mover
+                </div>
+                <button
+                  onClick={onClose}
+                  className="px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium shadow-sm hover:shadow-md text-sm"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+
+            {/* Resize Handle */}
+            <div
+              className="absolute bottom-0 right-0 w-8 h-8 cursor-nwse-resize group hover:bg-blue-500/20 rounded-tl-lg transition-colors flex items-center justify-center"
+              onMouseDown={handleResizeStart}
+              title="Arrastra para redimensionar"
+            >
+              <svg
+                className="w-4 h-4 text-gray-400 group-hover:text-blue-600 dark:text-gray-600 dark:group-hover:text-blue-400 transition-colors"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+              </svg>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Estilos de impresión para vista clásica */}
+      <style jsx global>{`
+        @media print {
+          /* Ocultar absolutamente TODO del body */
+          body > * {
+            display: none !important;
+          }
+          
+          /* Forzar que el printable-receipt se muestre */
+          #printable-receipt {
+            display: block !important;
+            position: static !important;
+            width: 100% !important;
+            height: auto !important;
+            margin: 0 !important;
+            padding: 0.5cm !important;
+            overflow: visible !important;
+            background: white !important;
+          }
+          
+          /* Asegurar que TODO dentro del printable-receipt sea visible */
+          #printable-receipt,
+          #printable-receipt * {
+            visibility: visible !important;
+            opacity: 1 !important;
+            color: black !important;
+          }
+          
+          /* Elementos de estructura */
+          #printable-receipt table {
+            display: table !important;
+            width: 100% !important;
+            border-collapse: collapse !important;
+          }
+          
+          #printable-receipt thead {
+            display: table-header-group !important;
+          }
+          
+          #printable-receipt tbody {
+            display: table-row-group !important;
+          }
+          
+          #printable-receipt tr {
+            display: table-row !important;
+            page-break-inside: avoid !important;
+          }
+          
+          #printable-receipt th,
+          #printable-receipt td {
+            display: table-cell !important;
+            padding: 8px !important;
+            border: 1px solid black !important;
+          }
+          
+          /* Mantener flex y grid */
+          #printable-receipt .flex {
+            display: flex !important;
+          }
+          
+          #printable-receipt .grid {
+            display: grid !important;
+          }
+          
+          /* Fondos para impresión */
+          #printable-receipt .bg-gray-50 {
+            background-color: #f9fafb !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          
+          #printable-receipt .bg-gray-100 {
+            background-color: #f3f4f6 !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          
+          #printable-receipt .bg-yellow-50 {
+            background-color: #fffef7 !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          
+          #printable-receipt .bg-white {
+            background-color: white !important;
+          }
+          
+          /* Gradientes a color sólido */
+          #printable-receipt [class*="gradient"] {
+            background: #f5f5f5 !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          
+          /* Bordes específicos */
+          #printable-receipt .border-2 {
+            border-width: 2px !important;
+          }
+          
+          #printable-receipt .border-black {
+            border-color: black !important;
+          }
+          
+          /* Configuración de página */
+          @page {
+            margin: 1cm;
+            size: letter portrait;
+          }
+          
+          body {
+            margin: 0 !important;
+            padding: 0 !important;
+            background: white !important;
+          }
+          
+          /* Tamaño de fuente legible */
+          #printable-receipt {
+            font-size: 10pt !important;
+          }
+          
+          #printable-receipt h1 {
+            font-size: 16pt !important;
+          }
+          
+          #printable-receipt h2 {
+            font-size: 14pt !important;
+          }
+        }
+      `}</style>
+    </>
+  );
+};
+
+export default ReceiptDetails;

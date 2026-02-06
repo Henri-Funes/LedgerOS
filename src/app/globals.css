@@ -1,0 +1,244 @@
+@import "tailwindcss";
+
+/* dark: responde a .dark o data-theme="dark" en cualquier ancestro */
+@custom-variant dark (&:where(.dark, .dark *, [data-theme=dark], [data-theme=dark] *));
+
+/* Ocultar cualquier cosa marcada como no-print al imprimir */
+/* src/styles/print.css */
+/* Estilos globales para impresión de comprobantes */
+
+@media print {
+  @page {
+    size: letter portrait;
+    margin: 0.5in;
+  }
+  
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  
+  /* Ocultar TODO por defecto */
+  body * {
+    visibility: hidden !important;
+  }
+  
+  /* Mostrar SOLO el elemento marcado como activo */
+  [data-print-active="true"],
+  [data-print-active="true"] * {
+    visibility: visible !important;
+  }
+  
+  [data-print-active="true"] {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 7.5in !important;
+    max-width: 7.5in !important;
+    min-height: 10in !important;
+    margin: 0 !important;
+    padding: 0.25in !important;
+    padding-bottom: 2.5in !important;
+    background: white !important;
+  }
+  
+  /* Forzar ocultar elementos con data-print-hidden */
+  [data-print-hidden="true"],
+  [data-print-hidden="true"] * {
+    display: none !important;
+    visibility: hidden !important;
+  }
+  
+  /* Ocultar elementos con clase print:hidden */
+  .print\:hidden {
+    display: none !important;
+    visibility: hidden !important;
+  }
+  
+  /* Preservar bordes */
+  .border, .border-2, .border-black {
+    border-color: #000 !important;
+    border-style: solid !important;
+  }
+  
+  .border { border-width: 1px !important; }
+  .border-2 { border-width: 2px !important; }
+  
+  .border-r, .border-r-2 { 
+    border-right-width: 1px !important;
+    border-right-style: solid !important;
+  }
+  .border-r-2 { border-right-width: 2px !important; }
+  
+  .border-b, .border-b-2 { 
+    border-bottom-width: 1px !important;
+    border-bottom-style: solid !important;
+  }
+  .border-b-2 { border-bottom-width: 2px !important; }
+  
+  /* Preservar fondos */
+  .bg-white { background-color: #ffffff !important; }
+  .bg-gray-50 { background-color: #f9fafb !important; }
+  .bg-gray-100 { background-color: #f3f4f6 !important; }
+  
+  .bg-gradient-to-b {
+    background: linear-gradient(to bottom, #f3f4f6, #ffffff) !important;
+  }
+  
+  /* Estilos de tabla */
+  table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+  }
+  
+  thead { 
+    display: table-header-group !important; 
+  }
+  
+  tbody { 
+    display: table-row-group !important; 
+  }
+  
+  tr { 
+    page-break-inside: avoid !important; 
+  }
+  
+  /* Footer fijo en la parte inferior */
+  .print-footer {
+    position: absolute !important;
+    bottom: 0.25in !important;
+    left: 0.25in !important;
+    right: 0.25in !important;
+    width: calc(100% - 0.5in) !important;
+  }
+
+    .no-print { display: none !important; }
+}
+
+@layer base {
+  :root {
+    /* Modo claro - Reducido el brillo (menos blanco, más suave) */
+    --bg-start: oklch(0.92 0.020 95);     /* Antes: 0.96 - Reducido brillo */
+    --bg-end:   oklch(0.94 0.015 95);     /* Antes: 0.985 - Reducido brillo */
+    --fg:       #111827;
+    --surface:  #F5EFE6;                  /* Antes: #FFF8F0 - Menos brillante */
+    --border:   #D4CFC4;                  /* Antes: #E9E2D6 - Más contraste */
+    --brand-500: oklch(0.65 0.18 265);
+    --brand-700: oklch(0.55 0.20 265);
+    
+    /* Variables de configuración por defecto */
+    --font-scale: 1;
+    --spacing-scale: 1;
+  }
+
+  :root.dark,
+  :root[data-theme="dark"] {
+    /* Modo oscuro - Sin cambios */
+    --bg-start: oklch(0.22 0.05 255);
+    --bg-end:   oklch(0.30 0.06 305);
+    --fg:       oklch(0.95 0.01 260);
+    --surface:  oklch(0.23 0.02 260);
+    --border:   oklch(0.35 0.02 260);
+    --brand-500: oklch(0.70 0.17 285);
+    --brand-700: oklch(0.62 0.19 285);
+  }
+
+  :root[data-theme="gray"] {
+    /* Modo gris - Más oscuro */
+    --bg-start: #9a9a9a;                  /* Antes: #bfbfbf - Más oscuro */
+    --bg-end:   #838383;                  /* Antes: #a8a8a8 - Más oscuro */
+    --fg:       #0f0f0f;                  /* Antes: #111827 - Más oscuro para contraste */
+    --surface:  #d9d9d9;                  /* Antes: #f2f2f2 - Más oscuro */
+    --border:   #a8a8a8;                  /* Antes: #c9c9c9 - Más oscuro */
+    --brand-500: #5a5f68;                 /* Antes: #6b7280 - Más oscuro */
+    --brand-700: #3d4248;                 /* Antes: #4b5563 - Más oscuro */
+  }
+
+  /* Clases de tamaño de fuente */
+  :root[data-font-size="small"] {
+    --font-scale: 0.875;
+  }
+  
+  :root[data-font-size="medium"] {
+    --font-scale: 1;
+  }
+  
+  :root[data-font-size="large"] {
+    --font-scale: 1.125;
+  }
+
+  /* Clases de densidad */
+  :root[data-density="comfortable"] {
+    --spacing-scale: 1;
+  }
+  
+  :root[data-density="compact"] {
+    --spacing-scale: 0.75;
+  }
+  
+
+  /* Fondo base */
+  body {
+    /* evita animación en el primer render */
+    @apply min-h-screen antialiased motion-safe:transition-colors;
+    color: var(--fg);
+    background-image: linear-gradient(to bottom, var(--bg-start), var(--bg-end));
+    background-attachment: fixed;
+    font-size: calc(1rem * var(--font-scale));
+    transition: font-size 0.2s ease-in-out;
+  }
+
+  /* Aplicar escala de fuente a elementos importantes */
+  h1, h2, h3, h4, h5, h6 {
+    font-size: calc(1em * var(--font-scale));
+  }
+
+  /* Aplicar escala de espaciado a padding y margin comunes */
+  .density-aware {
+    padding: calc(1rem * var(--spacing-scale));
+  }
+
+  .density-aware-y {
+    padding-top: calc(1rem * var(--spacing-scale));
+    padding-bottom: calc(1rem * var(--spacing-scale));
+  }
+
+  .density-aware-x {
+    padding-left: calc(1rem * var(--spacing-scale));
+    padding-right: calc(1rem * var(--spacing-scale));
+  }
+
+  /* NUEVO: no transiciones mientras se inicializa el tema */
+  .theme-init, .theme-init * { transition: none !important; }
+
+  /* NUEVO: informa el esquema al navegador */
+  html[data-theme="dark"], html.dark { color-scheme: dark; }
+  html[data-theme="light"], html:not([data-theme]) { color-scheme: light; }
+  html[data-theme="gray"] { color-scheme: light; }
+
+    .icon-adaptive {
+    font-size: calc(1.5rem * var(--font-scale) * var(--spacing-scale));
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .icon-adaptive-sm {
+    font-size: calc(1.25rem * var(--font-scale) * var(--spacing-scale));
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Asegurar que los emojis/iconos mantengan proporción */
+  .emoji-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    line-height: 1;
+    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  }
+}
